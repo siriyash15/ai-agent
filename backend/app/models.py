@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from enum import Enum
 from typing import Any, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field
 
 
 class DietType(str, Enum):
@@ -33,6 +33,35 @@ class EvalTokenRequest(BaseModel):
 
 class EvalTokenResponse(BaseModel):
     token: str
+
+
+class SignupRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    email: EmailStr
+    password: str = Field(min_length=6, max_length=128)
+    city: str = Field(default="Hyderabad", min_length=1, max_length=80)
+    diet: DietType = DietType.VEG
+    allergens: list[str] = Field(default_factory=list)
+    budget: float = Field(default=500.0, gt=0)
+
+
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1)
+
+
+class ProfileUpdateRequest(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    city: Optional[str] = Field(default=None, min_length=1, max_length=80)
+    diet: Optional[DietType] = None
+    allergens: Optional[list[str]] = None
+    budget: Optional[float] = Field(default=None, gt=0)
+    preferred_language: Optional[str] = None
+
+
+class AuthResponse(BaseModel):
+    token: str
+    user: dict[str, Any]
 
 
 class UserProfile(BaseModel):

@@ -72,23 +72,24 @@ _DIET_KEYWORDS: list[tuple[str, str]] = [
 ]
 
 _HIGH_SPICE_WORDS = [
-    "spicy", "hot", "fiery", "స్పైసీ", "కారం", "కారంగా", "తీఖా", "तीखा", "चटपटा",
+    "spicy", "hot", "fiery", "స్పైసీ", "కారం", "కారంగా", "తీఖా", "तीखा", "तीखे", "तीखी", "चटपटा", "मसालेदार", "मिर्ची वाला",
     "teekha", "karam", "kaaram", "காரமான", "காரம்", "ಖಾರವಾದ", "ಖಾರ", "khara",
     "എരിവുള്ള", "ঝাল", "तिखट", "તીખું", "ਤਿੱਖਾ", "ରାଗ", "জ্বলা",
 ]
 
 _MILD_SPICE_WORDS = [
-    "less spicy", "less hot", "mild", "not spicy", "no spice", "low spice",
-    "कम तीखा", "तीखा कम", "कमी तिखट", "காரம் இல்லாத", "కారం తక్కువ", "తక్కువ కారం", "konchem mild",
+    "less spicy", "less hot", "mildly spicy", "mild", "not spicy", "no spice", "low spice",
+    "कम तीखा", "तीखा कम", "हल्का तीखा", "कम मसालेदार", "कम मिर्ची", "कमी तिखट",
+    "காரம் இல்லாத", "కారం తక్కువ", "తక్కువ కారం", "konchem mild",
 ]
 
 _FOOD_ITEM_MAP: dict[str, list[str]] = {
     "fried rice": ["fried rice", "फ्राइड राइस", "ఫ్రైడ్ రైస్"],
-    "masala dosa": ["masala dosa", "मसाला डोसा", "మసాలా దోసె"],
+    "masala dosa": ["masala dosa", "मसाला डोसा", "మసాలా దోసె", "మసాలా దోశ", "మసాలా దోష"],
     "biryani": ["biryanis", "biriyanis", "biryani", "biriyani", "బిర్యానీ", "बिरयानी", "बिरयाणी", "பிரியாணி", "ಬಿರಿಯಾನಿ"],
     "pizza": ["pizzas", "pizza", "पिज़्ज़ा", "पिज्जा", "పిజ్జా"],
     "noodles": ["noodles", "noodle", "నూడుల్స్", "नूडल्स"],
-    "dosa": ["dosas", "dosa", "దోసె", "దోశ", "डोसा", "தோசை", "ದೋಸೆ"],
+    "dosa": ["dosas", "dosa", "దోసె", "దోశ", "దోష", "దోస", "దొస", "దొశ", "దొష", "ద చ", "डोसा", "दोषा", "दोसा", "दोश", "தோசை", "ದೋಸೆ"],
     "idli": ["idlis", "idli", "ఇడ్లీ", "इडली", "இட்லி", "ಇಡ್ಲಿ"],
     "paneer": ["paneer", "పనీర్", "पनीर", "பன்னீர்", "ಪನೀರ್"],
     "khichdi": ["khichdi", "కిచిడి", "खिचड़ी"],
@@ -108,7 +109,7 @@ _PROTEIN_MAP: dict[str, list[str]] = {
 }
 
 _NUMBER_WORDS: dict[str, int] = {
-    "one": 1, "ek": 1, "oka": 1, "ఒక": 1, "एक": 1,
+    "one": 1, "ek": 1, "oka": 1, "ఒకటి": 1, "ఒక": 1, "एक": 1,
     "two": 2, "do": 2, "rendu": 2, "eradu": 2, "రెండు": 2, "दो": 2,
     "three": 3, "teen": 3, "mudu": 3, "మూడు": 3, "तीन": 3,
     "four": 4, "char": 4, "nalugu": 4,
@@ -149,7 +150,7 @@ class MultilingualProcessor:
 
     @staticmethod
     def normalize_text(text: str) -> str:
-        return text.translate(_DIGIT_TRANS).strip()
+        return re.sub(r"\s+", " ", text.translate(_DIGIT_TRANS)).strip()
 
     def extract(self, text: str, explicit_language: Optional[str] = None) -> dict[str, Any]:
         norm = self.normalize_text(text)
@@ -159,26 +160,66 @@ class MultilingualProcessor:
 
         # 1. Intent extraction (check add/remove BEFORE view_cart so "add ... to cart" isn't hijacked!)
         intent = "search_and_order"
-        if any(k in low for k in ("cancel order", "cancel my order", "ఆర్డర్ క్యాన్సిల్", "ऑर्डर कैंसिल")):
+        if any(k in low or k in norm for k in ("cancel order", "cancel my order", "ఆర్డర్ క్యాన్సిల్", "ऑर्डर कैंसिल", "ऑर्डर रद्द")) or re.search(r"\bcancel\b.*\bord_[a-f0-9]+\b", low):
             intent = "cancel_order"
-        elif any(k in low for k in ("track order", "track my order", "order status", "ఆర్డర్ స్టేటస్", "ऑर्डर ट्रैक")):
+        elif any(k in low or k in norm for k in ("track order", "track my order", "order status", "where is my order", "ఆర్డర్ స్టేటస్", "ऑर्डर ट्रैक", "ऑर्डर स्टेटस")) or re.search(r"\btrack\b.*\bord_[a-f0-9]+\b", low):
             intent = "track_order"
+        elif any(k in low or k in norm for k in ("show menu", "view menu", "see menu", "get menu", "check menu", "menu of", "menu for", "मेनू", "మెనూ")) or re.search(r"\bmenu\b", low):
+            intent = "get_menu"
         elif any(k in low for k in ("preview order", "preview my order", "order preview", "ప్రివ్యూ")):
             intent = "preview_order"
         elif any(k in low for k in ("confirm order", "place order", "place my order", "yes confirm", "ఆర్డర్ చేయి", "ऑर्डर करो", "हाँ कन्फर्म")):
             intent = "place_order"
-        elif any(k in low for k in ("clear cart", "clear my cart", "empty cart", "empty my cart")):
+        elif any(
+            k in low or k in norm
+            for k in (
+                "clear cart", "clear my cart", "empty cart", "empty my cart",
+                "కార్ట్ ఖాళీ", "కార్ట్ క్లియర్",
+                "कार्ट खाली", "कार्ट साफ", "कार्ट साफ़", "कार्ट क्लियर",
+                "सब हटा दो", "सब हटा दीजिए", "सारा कार्ट खाली",
+                "cart khali", "cart saaf",
+            )
+        ):
             intent = "clear_cart"
-        elif re.search(r"\b(?:remove|delete)\b", low) or any(k in low for k in ("హటావో", "తీసేయ్", "हटाओ")):
+        elif re.search(r"\b(?:remove|delete|reduce|decrease)\b", low) or any(
+            k in norm or k in low
+            for k in (
+                "తీసేయండి", "తీసేయ్", "తీసివేయండి", "తొలగించండి", "తగ్గించండి", "తక్కువ చేయండి",
+                "హటావో", "हटा", "कम कर", "कम करो", "कम कीजिए", "निकाल दो", "निकाल दीजिए", "निकालो",
+                "घटा दो", "घटा दीजिए", "घटाओ", "माइनस",
+                "hatao", "hata do", "kam karo", "nikal do",
+            )
+        ):
             intent = "remove_from_cart"
         elif (
-            any(k in low for k in ("add ", "make it ", "one more", "increase quantity", "set quantity", "change quantity", "యాడ్", "जोड़", "karo", "cheyyi", "சேர்க்க"))
+            any(
+                k in low or k in norm
+                for k in (
+                    "add ", "make it ", "one more", "increase quantity", "set quantity", "change quantity",
+                    "యాడ్", "ఇంకోటి", "మరొకటి", "పెంచండి",
+                    "जोड़", "और एक", "एक और", "बढ़ा", "डाल दो", "डाल दीजिए",
+                    "aur ek", "ek aur", "badhao",
+                    "karo", "cheyyi", "சேர்க்க",
+                )
+            )
             or re.search(r"\badd\b", low)
+            or re.search(r"(?:इसे|इसको|यह|उसको)\s+(?:\d+|एक|दो|तीन|चार)\s+कर\s+(?:दो|दीजिए)", norm)
         ):
             intent = "add_or_update_cart"
         elif low.strip() in ("yes", "yeah", "yep", "ok", "okay", "haan", "हां", "అవును", "avunu"):
             intent = "confirm_pending"
-        elif any(k in low for k in ("view cart", "show cart", "show my cart", "my cart", "what's my total", "whats my total", "my total", "कार्ट दिखाओ", "కార్ట్ చూపించు")) or low.strip() == "cart":
+        elif (
+            re.search(r"\b(?:view|show|check|open|what'?s\s+in|whats\s+in)\s+(?:me\s+)?(?:the\s+|my\s+)?cart\b", low)
+            or ("कार्ट" in norm and any(k in norm for k in ("दिखा", "बता", "देख", "क्या है", "क्या-क्या", "कितना", "टोटल", "बिल")))
+            or any(
+                k in low or k in norm
+                for k in (
+                    "what's my total", "whats my total", "my total",
+                    "कार्ट दिखाओ", "कार्ट दिखा", "కార్ట్ చూపించు", "కార్ట్ చూపండి",
+                )
+            )
+            or low.strip() == "cart"
+        ):
             intent = "view_cart"
 
         # 2. Diet extraction
@@ -236,8 +277,11 @@ class MultilingualProcessor:
                     break
             if quantity is None:
                 for w, num in _NUMBER_WORDS.items():
-                    if w == "दो" and any(v in norm for v in ("जोड़ दो", "कर दो", "दे दो", "दिखा दो")):
-                        continue
+                    if w == "दो":
+                        if not re.search(r"(?:^|\s)दो(?:\s|$)", norm) or any(v in norm for v in ("जोड़ दो", "कर दो", "दे दो", "दिखा दो")):
+                            continue
+                        quantity = num
+                        break
                     if re.search(rf"\b{re.escape(w)}\b", low) if w.isascii() else (w in norm):
                         quantity = num
                         break

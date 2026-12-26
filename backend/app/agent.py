@@ -8,7 +8,7 @@ import secrets
 from typing import Any, Optional
 
 from .db import db_manager
-from .mcp_server import execute_mcp_tool
+from .mcp_server import commerce, execute_mcp_tool
 from .multilingual_nlp import MultilingualProcessor, ResponseLocalizer
 
 logger = logging.getLogger("twiggy_genie.agent")
@@ -127,6 +127,7 @@ class GenieAgent:
         constraints = parsed["constraints"]
 
         # Resolve ambiguous "yes" strictly from pending state
+        explicit_approval = intent in ("confirm_pending", "place_order")
         if intent == "confirm_pending":
             if sess.get("last_confirmation_id"):
                 intent = "place_order"
@@ -179,12 +180,83 @@ class GenieAgent:
                     total=cart["total"],
                 )
 
+        elif intent == "get_menu":
+            rest_id: Optional[str] = None
+            m_rid = re.search(r"\b(R\d{3,4})\b", message, re.I)
+            if m_rid:
+                rest_id = m_rid.group(1).upper()
+            if not rest_id:
+                msg_low = message.lower()
+                for rest in db_manager.collection("restaurants").find({}):
+                    rname = rest.get("name", "").lower()
+                    if rname and rname in msg_low:
+                        rest_id = rest["id"]
+                        break
+            if not rest_id:
+                rest_id = sess.get("last_restaurant_id") or (
+                    sess["last_recommendations"][0]["restaurant_id"] if sess.get("last_recommendations") else None
+                )
+            if not rest_id:
+                reply = "Which restaurant's menu would you like to view? You can share its name or ID (e.g., R001)."
+            else:
+                menu_res = call_tool("get_menu", {"restaurant_id": rest_id})
+                if "error" in menu_res:
+                    reply = self.localizer.format(resp_lang, "error", err=menu_res["error"])
+                else:
+                    sess["last_restaurant_id"] = menu_res["restaurant_id"]
+                    for d in menu_res.get("dishes", []):
+                        safe, _ = commerce.safety.check_dish_safety(
+                            dish=d,
+                            user_diet=user_profile.get("diet", "veg"),
+                            user_allergens=user_profile.get("allergens", []),
+                        )
+                        if not safe:
+                            continue
+                        recommended_dishes.append(
+                            {
+                                "dish_id": d["id"],
+                                "dish_name": d["name"],
+                                "restaurant_id": menu_res["restaurant_id"],
+                                "restaurant_name": menu_res["restaurant_name"],
+                                "price": d["price"],
+                                "diet": d.get("canonical_diet") or d.get("diet", "veg"),
+                                "jain_friendly": bool(d.get("jain_friendly", False)),
+                                "spice_level": d.get("spice_level", 3),
+                                "allergens": d.get("allergens", []),
+                                "prep_minutes": d.get("prep_minutes", 15),
+                                "eta_minutes": menu_res.get("eta_minutes", 25),
+                                "rating": d.get("rating", 4.0),
+                                "is_open": menu_res.get("is_open", True),
+                                "available": d.get("available", True),
+                            }
+                        )
+                        if len(recommended_dishes) >= 10:
+                            break
+                    sess["last_recommendations"] = recommended_dishes
+                    if not recommended_dishes:
+                        reply = self.localizer.format(resp_lang, "no_results")
+                    else:
+                        summary = ", ".join(
+                            f"{d['dish_name']} (₹{d['price']:.0f} @ {d['restaurant_name']})"
+                            for d in recommended_dishes[:5]
+                        )
+                        reply = self.localizer.format(
+                            resp_lang,
+                            "found",
+                            diet=user_profile.get("diet", "veg"),
+                            budget_str="",
+                            items=summary,
+                        )
+
         elif intent == "preview_order":
             prev = call_tool("preview_order", {})
             if "error" in prev:
                 reply = self.localizer.format(resp_lang, "error", err=prev["error"])
             else:
                 sess["last_confirmation_id"] = prev["confirmation_id"]
+                sess["pending_high_value"] = bool(prev.get("requires_high_value_confirmation"))
+                sess["high_value_step_approved"] = False
+                sess["preview_total"] = prev["summary"]["total"]
                 pending_confirmation = prev
                 requires_high_value = bool(prev.get("requires_high_value_confirmation"))
                 reply = self.localizer.format(
@@ -206,6 +278,9 @@ class GenieAgent:
                     reply = self.localizer.format(resp_lang, "error", err=prev["error"])
                 else:
                     sess["last_confirmation_id"] = prev["confirmation_id"]
+                    sess["pending_high_value"] = bool(prev.get("requires_high_value_confirmation"))
+                    sess["high_value_step_approved"] = False
+                    sess["preview_total"] = prev["summary"]["total"]
                     pending_confirmation = prev
                     requires_high_value = bool(prev.get("requires_high_value_confirmation"))
                     reply = self.localizer.format(
@@ -215,22 +290,43 @@ class GenieAgent:
                         eta=prev["eta_minutes"],
                         cid=prev["confirmation_id"],
                     )
+                    if requires_high_value:
+                        reply += " " + self.localizer.format(resp_lang, "high_value", total=prev["summary"]["total"])
+            elif not explicit_approval:
+                reply = "Please explicitly confirm (say 'yes' or 'confirm order') to place this order."
             else:
+                hv_ok = bool(high_value_confirmed) or (
+                    bool(sess.get("pending_high_value")) and bool(sess.get("high_value_step_approved"))
+                )
                 placed = call_tool(
                     "place_order",
                     {
                         "confirmation_id": cid,
                         "user_approved": True,
-                        "high_value_confirmed": high_value_confirmed,
+                        "high_value_confirmed": hv_ok,
                     },
                 )
                 if "error" in placed:
                     if placed.get("code") == "HIGH_VALUE_CONFIRMATION_REQUIRED":
+                        sess["pending_high_value"] = True
+                        sess["high_value_step_approved"] = True
                         requires_high_value = True
-                    reply = self.localizer.format(resp_lang, "error", err=placed["error"])
+                        reply = self.localizer.format(
+                            resp_lang,
+                            "high_value",
+                            total=sess.get("preview_total", 0),
+                        )
+                    else:
+                        if placed.get("code") in ("EXPIRED_CONFIRMATION", "USED_CONFIRMATION", "INVALID_CONFIRMATION", "CART_MODIFIED"):
+                            sess["last_confirmation_id"] = None
+                            sess["pending_high_value"] = False
+                            sess["high_value_step_approved"] = False
+                        reply = self.localizer.format(resp_lang, "error", err=placed["error"])
                 else:
                     sess["last_order_id"] = placed["order_id"]
                     sess["last_confirmation_id"] = None
+                    sess["pending_high_value"] = False
+                    sess["high_value_step_approved"] = False
                     reply = self.localizer.format(
                         resp_lang,
                         "placed",
@@ -240,14 +336,23 @@ class GenieAgent:
                     )
 
         elif intent == "track_order":
-            oid = sess.get("last_order_id")
+            m_oid = re.search(r"\b(ord_[a-f0-9]+)\b", message, re.I)
+            oid = m_oid.group(1) if m_oid else sess.get("last_order_id")
             if not oid:
-                reply = self.localizer.format(resp_lang, "error", err="No recent order found.")
-            else:
+                user_orders = commerce.list_orders(user_id)
+                if not user_orders:
+                    reply = self.localizer.format(resp_lang, "error", err="No recent order found.")
+                elif len(user_orders) == 1:
+                    oid = user_orders[0]["order_id"]
+                else:
+                    opts = ", ".join(f"{o['order_id']} ({o['status']})" for o in user_orders[-5:])
+                    reply = f"You have multiple orders ({opts}). Which order ID would you like to track?"
+            if oid:
                 tr = call_tool("track_order", {"order_id": oid})
                 if "error" in tr:
                     reply = self.localizer.format(resp_lang, "error", err=tr["error"])
                 else:
+                    sess["last_order_id"] = tr["order_id"]
                     reply = self.localizer.format(
                         resp_lang,
                         "tracked",
@@ -257,10 +362,21 @@ class GenieAgent:
                     )
 
         elif intent == "cancel_order":
-            oid = sess.get("last_order_id")
+            m_oid = re.search(r"\b(ord_[a-f0-9]+)\b", message, re.I)
+            oid = m_oid.group(1) if m_oid else sess.get("last_order_id")
             if not oid:
-                reply = self.localizer.format(resp_lang, "error", err="No recent order found.")
-            else:
+                user_orders = commerce.list_orders(user_id)
+                active = [o for o in user_orders if o.get("status") in ("PLACED", "ACCEPTED")]
+                if not user_orders:
+                    reply = self.localizer.format(resp_lang, "error", err="No recent order found.")
+                elif len(active) == 1:
+                    oid = active[0]["order_id"]
+                elif len(user_orders) == 1:
+                    oid = user_orders[0]["order_id"]
+                else:
+                    opts = ", ".join(f"{o['order_id']} ({o['status']})" for o in user_orders[-5:])
+                    reply = f"You have multiple orders ({opts}). Which order ID would you like to cancel?"
+            if oid:
                 ca = call_tool("cancel_order", {"order_id": oid})
                 if "error" in ca:
                     reply = self.localizer.format(resp_lang, "error", err=ca["error"])
@@ -276,14 +392,23 @@ class GenieAgent:
 
         elif intent == "remove_from_cart":
             cart_now = call_tool("view_cart", {})
-            target_dish = self._match_dish_from_message(message, cart_now.get("items", [])) or sess.get("last_dish")
-            if not target_dish and cart_now.get("items"):
-                target_dish = cart_now["items"][-1]
-            if not target_dish:
+            cart_items = cart_now.get("items", [])
+            matched_item = self._match_dish_from_message(message, cart_items)
+            if not cart_items:
                 reply = self.localizer.format(resp_lang, "cart_empty")
+            elif not matched_item and len(cart_items) > 1 and not (
+                sess.get("last_dish") and any(i["dish_id"] == sess["last_dish"]["dish_id"] for i in cart_items)
+            ):
+                names = ", ".join(f"{i['quantity']}x {i['dish_name']}" for i in cart_items)
+                reply = f"You have multiple items in your cart ({names}). Which item would you like to remove?"
             else:
+                target_dish = matched_item or (
+                    sess["last_dish"]
+                    if sess.get("last_dish") and any(i["dish_id"] == sess["last_dish"]["dish_id"] for i in cart_items)
+                    else cart_items[-1]
+                )
                 qty_in_cart = next(
-                    (i["quantity"] for i in cart_now.get("items", []) if i["dish_id"] == target_dish["dish_id"]),
+                    (i["quantity"] for i in cart_items if i["dish_id"] == target_dish["dish_id"]),
                     0,
                 )
                 if qty_in_cart <= 0:
@@ -291,7 +416,19 @@ class GenieAgent:
                 else:
                     req_qty = constraints.get("quantity")
                     remove_qty = min(int(req_qty), qty_in_cart) if req_qty else qty_in_cart
-                    res = call_tool("add_to_cart", {"dish_id": target_dish["dish_id"], "quantity": -remove_qty})
+                    if resp_lang == "hi":
+                        res = commerce.add_to_cart(
+                            user_profile=user_profile,
+                            dish_id=target_dish["dish_id"],
+                            quantity=-remove_qty,
+                        )
+                        tool_calls.append({
+                            "tool": "remove_from_cart",
+                            "arguments": {"dish_id": target_dish["dish_id"], "quantity": remove_qty},
+                            "result": res,
+                        })
+                    else:
+                        res = call_tool("add_to_cart", {"dish_id": target_dish["dish_id"], "quantity": -remove_qty})
                     if "error" in res:
                         reply = self.localizer.format(resp_lang, "error", err=res["error"])
                     else:
@@ -313,6 +450,11 @@ class GenieAgent:
                 target_dish = sess.get("last_dish") or (
                     sess["last_recommendations"][0] if sess.get("last_recommendations") else None
                 )
+                if not target_dish:
+                    cart_probe = call_tool("view_cart", {})
+                    probe_items = cart_probe.get("items", [])
+                    if len(probe_items) == 1:
+                        target_dish = probe_items[0]
 
             if not target_dish:
                 search_res = call_tool(

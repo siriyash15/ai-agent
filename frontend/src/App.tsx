@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { apiUrl } from './api';
 import {
   Mic,
   MicOff,
@@ -20,10 +21,13 @@ import {
   SlidersHorizontal,
   Square,
   Scale,
+  LogOut,
+  Save,
 } from 'lucide-react';
 import { encodeWav16kMono, pickSupportedMimeType } from './audioUtils';
 import { DishCard, RecommendedDish } from './components/DishCard';
 import { CompareModal, ComparisonGroup } from './components/CompareModal';
+import { AuthGate } from './components/AuthGate';
 
 type VoiceState =
   | 'Idle'
@@ -139,6 +143,9 @@ const EMPTY_CART: CartState = {
 
 export default function App() {
   const [token, setToken] = useState<string>('');
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [userName, setUserName] = useState<string>('');
+  const [userEmail, setUserEmail] = useState<string>('');
   const [sessionId, setSessionId] = useState<string>('');
   const [diet, setDiet] = useState<'veg' | 'jain' | 'eggetarian' | 'nonveg'>('veg');
   const [allergensText, setAllergensText] = useState<string>('peanuts');
@@ -192,81 +199,99 @@ export default function App() {
     setTimeout(() => setToastMsg(''), 3000);
   };
 
-  const initSession = async () => {
+  const applyUserSession = (newToken: string, prof: Record<string, unknown>) => {
+    setToken(newToken);
+    localStorage.setItem('tg_token', newToken);
+    setUserName(String(prof.name || 'Guest'));
+    setUserEmail(String(prof.email || ''));
+    setDiet((prof.diet as typeof diet) || 'veg');
+    setAllergensText(Array.isArray(prof.allergens) ? prof.allergens.join(', ') : '');
+    setCity(String(prof.city || 'Hyderabad'));
+    setBudget(Number(prof.budget || 500));
+    setMessages([
+      {
+        role: 'assistant',
+        text: `Namaste${prof.name ? ` ${prof.name}` : ''}! I am Twiggy Genie. Active safety profile: ${String(prof.diet || 'veg').toUpperCase()}, Budget ₹${prof.budget || 500}${Array.isArray(prof.allergens) && prof.allergens.length ? `, Avoiding: ${prof.allergens.join(', ')}` : ''}.`,
+        lang: String(prof.preferred_language || 'en'),
+      },
+    ]);
+  };
+
+  const handleLogout = async () => {
+    if (token) {
+      await fetch(apiUrl('/api/auth/logout'), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => {});
+    }
+    localStorage.removeItem('tg_token');
+    localStorage.removeItem('tg_session_id');
+    setToken('');
+    setSessionId('');
+    setCart(EMPTY_CART);
+    setOrders([]);
+    setPendingConf(null);
+    setMessages([]);
+  };
+
+  const handleSaveProfile = async () => {
+    if (!token) return;
     setErrorMsg('');
     const allergens = allergensText
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
-    const res = await fetch('/api/eval/token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ diet, allergens, city, budget }),
+    const res = await fetch(apiUrl('/api/auth/profile'), {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ city, diet, allergens, budget }),
     });
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setErrorMsg('Failed to initialize isolated user session.');
+      setErrorMsg(data.detail || 'Could not update profile.');
       return;
     }
-    const data = await res.json();
-    setToken(data.token);
-    setSessionId('');
-    localStorage.setItem('tg_token', data.token);
-    localStorage.removeItem('tg_session_id');
-    setMessages([
-      {
-        role: 'assistant',
-        text: `Namaste! I am Twiggy Genie. Ask in English, తెలుగు, हिन्दी, Hinglish, தமிழ், or ಕನ್ನಡ. Active safety profile: ${diet.toUpperCase()}, Budget ₹${budget}${allergens.length ? `, Avoiding: ${allergens.join(', ')}` : ''}.`,
-        lang: 'en',
-      },
-    ]);
-    setCart(EMPTY_CART);
-    setPendingConf(null);
-    setOrders([]);
+    showToast('Profile updated');
   };
 
   useEffect(() => {
-    const restoreOrInit = async () => {
+    const restore = async () => {
       const savedToken = localStorage.getItem('tg_token');
       const savedSid = localStorage.getItem('tg_session_id') || '';
       if (!savedToken) {
-        await initSession();
+        setAuthReady(true);
         return;
       }
       try {
-        const profRes = await fetch('/api/profile', { headers: { Authorization: `Bearer ${savedToken}` } });
+        const profRes = await fetch(apiUrl('/api/auth/profile'), { headers: { Authorization: `Bearer ${savedToken}` } });
         if (!profRes.ok) {
-          await initSession();
+          localStorage.removeItem('tg_token');
+          setAuthReady(true);
           return;
         }
         const prof = await profRes.json();
-        setToken(savedToken);
         setSessionId(savedSid);
-        setDiet(prof.diet);
-        setAllergensText((prof.allergens || []).join(', '));
-        setCity(prof.city);
-        setBudget(prof.budget);
+        applyUserSession(savedToken, prof);
 
         const [cartRes, ordRes] = await Promise.all([
-          fetch('/api/cart', { headers: { Authorization: `Bearer ${savedToken}` } }),
-          fetch('/api/orders', { headers: { Authorization: `Bearer ${savedToken}` } }),
+          fetch(apiUrl('/api/cart'), { headers: { Authorization: `Bearer ${savedToken}` } }),
+          fetch(apiUrl('/api/orders'), { headers: { Authorization: `Bearer ${savedToken}` } }),
         ]);
         if (cartRes.ok) setCart(await cartRes.json());
         if (ordRes.ok) {
           const ordData = await ordRes.json();
           setOrders(ordData.orders || []);
         }
-        setMessages([
-          {
-            role: 'assistant',
-            text: `Welcome back! Safety profile: ${String(prof.diet).toUpperCase()}, Budget ₹${prof.budget}${prof.allergens?.length ? `, Avoiding: ${prof.allergens.join(', ')}` : ''}.`,
-            lang: prof.preferred_language || 'en',
-          },
-        ]);
       } catch {
-        await initSession();
+        localStorage.removeItem('tg_token');
+      } finally {
+        setAuthReady(true);
       }
     };
-    restoreOrInit();
+    restore();
   }, []);
 
   const speakText = (text: string, lang: string) => {
@@ -295,7 +320,7 @@ export default function App() {
     setErrorMsg('');
     setVoiceState('Executing tool');
     try {
-      const res = await fetch('/api/cart/add', {
+      const res = await fetch(apiUrl('/api/cart/add'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -333,11 +358,15 @@ export default function App() {
     setErrorMsg('');
     setVoiceState('Understanding request');
     const userMsg: ChatMessage = { role: 'user', text: textToSend, lang: selectedLang };
-    setMessages((prev) => [...prev, userMsg]);
+    // Clear previous recommendation cards immediately so stale biryani cards disappear on a new search
+    setMessages((prev) => [
+      ...prev.map((m) => (m.dishes?.length ? { ...m, dishes: [], comparisonGroups: [] } : m)),
+      userMsg,
+    ]);
 
     try {
       setVoiceState('Executing tool');
-      const res = await fetch('/api/chat', {
+      const res = await fetch(apiUrl('/api/chat'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -389,7 +418,7 @@ export default function App() {
         setVoiceState('Idle');
         speakText(data.reply, data.response_language);
 
-        const ordRes = await fetch('/api/orders', { headers: { Authorization: `Bearer ${token}` } });
+        const ordRes = await fetch(apiUrl('/api/orders'), { headers: { Authorization: `Bearer ${token}` } });
         if (ordRes.ok) {
           const ordData = await ordRes.json();
           setOrders(ordData.orders || []);
@@ -478,7 +507,7 @@ export default function App() {
           form.append('audio', encoded.blob, encoded.filename);
           form.append('language', selectedLang);
 
-          const res = await fetch('/api/voice/transcribe', {
+          const res = await fetch(apiUrl('/api/voice/transcribe'), {
             method: 'POST',
             headers: { Authorization: `Bearer ${token}` },
             body: form,
@@ -518,7 +547,7 @@ export default function App() {
   };
 
   const advanceOrder = async (orderId: string) => {
-    const res = await fetch(`/api/orders/${orderId}/advance`, {
+    const res = await fetch(apiUrl(`/api/orders/${orderId}/advance`), {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -530,7 +559,7 @@ export default function App() {
   };
 
   const clearCart = async () => {
-    const res = await fetch('/api/cart/clear', {
+    const res = await fetch(apiUrl('/api/cart/clear'), {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -697,6 +726,14 @@ export default function App() {
     </div>
   );
 
+  if (!authReady) {
+    return <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">Loading...</div>;
+  }
+
+  if (!token) {
+    return <AuthGate onAuthenticated={applyUserSession} />;
+  }
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-orange-50 via-[#FFFBF5] to-amber-50 p-3 md:p-6 pb-24 lg:pb-6">
       <div className="mx-auto max-w-7xl space-y-4">
@@ -779,11 +816,23 @@ export default function App() {
             >
               <Terminal className="h-3.5 w-3.5" /> Debug
             </button>
+
+            <button
+              onClick={handleLogout}
+              className="flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100"
+              title="Logout"
+            >
+              <LogOut className="h-3.5 w-3.5" /> Logout
+            </button>
           </div>
         </header>
 
         {/* Profile Bar */}
         <section className="flex flex-wrap items-end gap-3 rounded-3xl bg-white p-4 shadow-sm border border-orange-100 text-xs">
+          <div className="mr-2">
+            <span className="block font-bold text-slate-800">{userName || 'Guest'}</span>
+            {userEmail && <span className="text-[11px] text-slate-400">{userEmail}</span>}
+          </div>
           <div>
             <label className="block font-medium text-slate-500">Diet</label>
             <select
@@ -824,10 +873,10 @@ export default function App() {
             />
           </div>
           <button
-            onClick={initSession}
+            onClick={handleSaveProfile}
             className="flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-1.5 text-white font-medium hover:bg-slate-800"
           >
-            <RefreshCw className="h-3.5 w-3.5" /> New Session
+            <Save className="h-3.5 w-3.5" /> Save Profile
           </button>
           <div className="ml-auto flex items-center gap-1 text-emerald-700 font-medium">
             <ShieldCheck className="h-4 w-4" /> Safety Guardrails Active • Lang: {activeLang}

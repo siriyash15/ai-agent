@@ -1,0 +1,47 @@
+services:
+  - type: web
+    name: twiggy-genie-backend
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: USE_INMEMORY_DB
+        value: "false"
+      - key: FIREBASE_PROJECT_ID
+        value: webpage-49f3a
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: TOKEN_SECRET
+        generateValue: true
+      - key: CORS_ORIGINS
+        sync: false
+      - key: INDIC_CONFORMER_MODE
+        value: fallback_hybrid
+      - key: INDIC_CONFORMER_ENDPOINT
+        sync: false
+      - key: INDIC_CONFORMER_API_TOKEN
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: CONFIRMATION_TTL_SECONDS
+        value: "300"
+      - key: HIGH_VALUE_ORDER_THRESHOLD
+        value: "2000"
+
+  - type: web
+    name: twiggy-genie-frontend
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: VITE_API_BASE_URL
+        sync: false

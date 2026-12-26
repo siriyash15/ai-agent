@@ -7,21 +7,34 @@ from typing import Any, Optional
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile, status
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from .agent import GenieAgent
-from .auth import create_eval_user_and_token, get_current_user
+from .auth import (
+    create_eval_user_and_token,
+    get_current_user,
+    login_user,
+    logout_token,
+    sanitize_user,
+    signup_user,
+    update_user_profile,
+)
 from .commerce import CommerceService
 from .config import get_settings
 from .db import db_manager
 from .mcp_server import mcp_router
 from .models import (
+    AuthResponse,
     CartMutationRequest,
     ChatRequest,
     ChatResponse,
     EvalTokenRequest,
     EvalTokenResponse,
+    LoginRequest,
+    ProfileUpdateRequest,
+    SignupRequest,
     TranscribeResponse,
 )
 from .multilingual_nlp import SUPPORTED_LANGUAGES
@@ -67,12 +80,52 @@ def on_startup() -> None:
 
 
 @app.get("/health")
-def health() -> dict[str, Any]:
-    return {
-        "status": "ok",
-        "inmemory_db": db_manager.is_inmemory,
+def health() -> JSONResponse:
+    db_health = db_manager.check_health()
+    ok = bool(db_health.get("connected"))
+    payload = {
+        "status": "ok" if ok else "degraded",
+        "environment": settings.app_env,
+        "database": db_health,
+        "inmemory_db": db_manager.is_inmemory if ok else False,
         "indic_conformer_mode": settings.indic_conformer_mode,
     }
+    return JSONResponse(payload, status_code=200 if ok else 503)
+
+
+@app.post("/api/auth/signup", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
+def auth_signup(req: SignupRequest) -> AuthResponse:
+    token, user = signup_user(req)
+    return AuthResponse(token=token, user=user)
+
+
+@app.post("/api/auth/login", response_model=AuthResponse)
+def auth_login(req: LoginRequest) -> AuthResponse:
+    token, user = login_user(req)
+    return AuthResponse(token=token, user=user)
+
+
+@app.post("/api/auth/logout")
+def auth_logout(
+    authorization: Optional[str] = Header(default=None),
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    if authorization and authorization.lower().startswith("bearer "):
+        logout_token(authorization.split(" ", 1)[1].strip())
+    return {"success": True}
+
+
+@app.get("/api/auth/profile")
+def auth_get_profile(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return sanitize_user(user)
+
+
+@app.put("/api/auth/profile")
+def auth_update_profile(
+    req: ProfileUpdateRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    return update_user_profile(user["user_id"], req)
 
 
 @app.post("/api/eval/token", response_model=EvalTokenResponse)
@@ -84,7 +137,7 @@ def issue_eval_token(req: EvalTokenRequest) -> EvalTokenResponse:
 
 @app.get("/api/profile")
 def get_profile(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
-    return user
+    return sanitize_user(user)
 
 
 @app.get("/api/languages")

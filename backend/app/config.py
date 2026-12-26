@@ -21,9 +21,11 @@ class Settings(BaseSettings):
     app_env: str = "development"
     log_level: str = "INFO"
 
-    # Database
-    mongodb_uri: str = "mongodb://localhost:27017"
-    mongodb_db_name: str = "twiggy_genie"
+    # Database (Firebase Cloud Firestore)
+    google_application_credentials: str = ""
+    firebase_service_account_json: str = ""
+    firebase_project_id: str = ""
+    firestore_emulator_host: str = ""
     use_inmemory_db: bool = False
 
     # LLM

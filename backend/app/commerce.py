@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
@@ -30,6 +31,8 @@ def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 
 
 def _spice_matches(dish_spice: Any, desired: str) -> bool:
+    if dish_spice is None:
+        return False
     if isinstance(dish_spice, int):
         if desired == "high":
             return dish_spice >= 4
@@ -118,7 +121,7 @@ class CommerceService:
                     continue
                 if max_price is not None and float(dish.get("price", 0)) > max_price:
                     continue
-                if spice_level and not _spice_matches(dish.get("spice_level", 3), spice_level):
+                if spice_level and not _spice_matches(dish.get("spice_level"), spice_level):
                     continue
                 eta = self.calculate_eta_minutes(rest, user_profile, prep_minutes=dish.get("prep_minutes", 15))
                 if max_delivery_minutes is not None and eta > max_delivery_minutes:
@@ -301,7 +304,7 @@ class CommerceService:
             return {"error": reason, "code": "SAFETY_VIOLATION"}
 
         user_id = user_profile["user_id"]
-        cart = self._get_or_create_cart(user_id)
+        cart = copy.deepcopy(self._get_or_create_cart(user_id))
 
         if quantity < 0:
             new_items = []
@@ -393,7 +396,7 @@ class CommerceService:
 
     def preview_order(self, user_profile: dict[str, Any]) -> dict[str, Any]:
         user_id = user_profile["user_id"]
-        cart = self._get_or_create_cart(user_id)
+        cart = copy.deepcopy(self._get_or_create_cart(user_id))
         if not cart.get("items"):
             return {"error": "Cart is empty.", "code": "EMPTY_CART"}
 
@@ -498,37 +501,55 @@ class CommerceService:
             if not safe:
                 return {"error": reason, "code": "SAFETY_VIOLATION"}
 
-        db_manager.collection("confirmations").update_one(
-            {"confirmation_id": confirmation_id},
-            {"$set": {"used": True}},
-        )
+        def _commit_order(transaction: Any) -> dict[str, Any]:
+            conf_col = db_manager.collection("confirmations")
+            conf_tx = conf_col.find_one({"confirmation_id": confirmation_id}, transaction=transaction) if hasattr(conf_col, "_db") else conf_col.find_one({"confirmation_id": confirmation_id})
+            if not conf_tx:
+                return {"error": "Invalid confirmation ID.", "code": "INVALID_CONFIRMATION"}
+            if conf_tx["user_id"] != user_id:
+                return {"error": "Confirmation ID does not belong to this user.", "code": "FORBIDDEN_CONFIRMATION"}
+            if conf_tx.get("used"):
+                return {"error": "Confirmation ID has already been used.", "code": "USED_CONFIRMATION"}
 
-        order_id = f"ord_{secrets.token_hex(6)}"
-        max_prep = max((int(i.get("prep_minutes", 15)) for i in cart["items"]), default=15)
-        eta = self.calculate_eta_minutes(rest, user_profile, prep_minutes=max_prep)
-        now = _now_utc().isoformat()
-        order_doc = {
-            "order_id": order_id,
-            "user_id": user_id,
-            "restaurant_id": rest["id"],
-            "restaurant_name": rest["name"],
-            "items": cart["items"],
-            "subtotal": summary["subtotal"],
-            "delivery_fee": summary["delivery_fee"],
-            "taxes": summary["taxes"],
-            "total": summary["total"],
-            "status": OrderStatus.PLACED.value,
-            "eta_minutes": eta,
-            "created_at": now,
-            "updated_at": now,
-            "status_history": [{"status": OrderStatus.PLACED.value, "timestamp": now}],
-        }
-        db_manager.collection("orders").insert_one(order_doc)
+            order_id = f"ord_{secrets.token_hex(6)}"
+            max_prep = max((int(i.get("prep_minutes", 15)) for i in cart["items"]), default=15)
+            eta = self.calculate_eta_minutes(rest, user_profile, prep_minutes=max_prep)
+            now = _now_utc().isoformat()
+            order_doc = {
+                "order_id": order_id,
+                "user_id": user_id,
+                "restaurant_id": rest["id"],
+                "restaurant_name": rest["name"],
+                "items": cart["items"],
+                "subtotal": summary["subtotal"],
+                "delivery_fee": summary["delivery_fee"],
+                "packaging_fee": summary["packaging_fee"],
+                "taxes": summary["taxes"],
+                "total": summary["total"],
+                "status": OrderStatus.PLACED.value,
+                "eta_minutes": eta,
+                "created_at": now,
+                "updated_at": now,
+                "status_history": [{"status": OrderStatus.PLACED.value, "timestamp": now}],
+            }
+            if hasattr(conf_col, "_db"):
+                conf_col.update_one({"confirmation_id": confirmation_id}, {"$set": {"used": True}}, transaction=transaction)
+                db_manager.collection("orders").insert_one(order_doc, transaction=transaction)
+                db_manager.collection("order_history").insert_one(order_doc, transaction=transaction)
+            else:
+                conf_col.update_one({"confirmation_id": confirmation_id}, {"$set": {"used": True}})
+                db_manager.collection("orders").insert_one(order_doc)
+                db_manager.collection("order_history").insert_one(order_doc)
+            return order_doc
+
+        result = db_manager.run_transaction(_commit_order)
+        if "error" in result:
+            return result
         self.clear_cart(user_id)
-        return order_doc
+        return result
 
     def track_order(self, user_id: str, order_id: str) -> dict[str, Any]:
-        order = db_manager.collection("orders").find_one({"order_id": order_id})
+        order = db_manager.collection("orders").find_one({"order_id": order_id}) or db_manager.collection("order_history").find_one({"order_id": order_id})
         if not order:
             return {"error": "Order not found.", "code": "ORDER_NOT_FOUND"}
         if order["user_id"] != user_id:
@@ -536,7 +557,12 @@ class CommerceService:
         return order
 
     def list_orders(self, user_id: str) -> list[dict[str, Any]]:
-        return db_manager.collection("orders").find({"user_id": user_id})
+        orders = db_manager.collection("orders").find({"user_id": user_id})
+        seen = {o["order_id"]: o for o in orders}
+        for h in db_manager.collection("order_history").find({"user_id": user_id}):
+            if h["order_id"] not in seen:
+                seen[h["order_id"]] = h
+        return list(seen.values())
 
     def advance_order_status(self, user_id: str, order_id: str) -> dict[str, Any]:
         order = db_manager.collection("orders").find_one({"order_id": order_id})
@@ -567,6 +593,11 @@ class CommerceService:
             {"order_id": order_id},
             {"$set": {"status": next_status, "updated_at": now, "status_history": history}},
         )
+        db_manager.collection("order_history").update_one(
+            {"order_id": order_id},
+            {"$set": {"status": next_status, "updated_at": now, "status_history": history}},
+            upsert=True,
+        )
         return self.track_order(user_id, order_id)
 
     def cancel_order(self, user_id: str, order_id: str) -> dict[str, Any]:
@@ -575,8 +606,16 @@ class CommerceService:
             return {"error": "Order not found.", "code": "ORDER_NOT_FOUND"}
         if order["user_id"] != user_id:
             return {"error": "Access denied.", "code": "FORBIDDEN"}
-        if order["status"] in (OrderStatus.DELIVERED.value, OrderStatus.CANCELLED.value):
-            return {"error": f"Order is already {order['status']}.", "code": "INVALID_STATE"}
+        if order["status"] in (
+            OrderStatus.PREPARING.value,
+            OrderStatus.OUT_FOR_DELIVERY.value,
+            OrderStatus.DELIVERED.value,
+            OrderStatus.CANCELLED.value,
+        ):
+            return {
+                "error": f"Order cannot be cancelled once it is {order['status']}.",
+                "code": "INVALID_STATE",
+            }
 
         now = _now_utc().isoformat()
         history = order.get("status_history", [])
@@ -584,6 +623,11 @@ class CommerceService:
         db_manager.collection("orders").update_one(
             {"order_id": order_id},
             {"$set": {"status": OrderStatus.CANCELLED.value, "updated_at": now, "status_history": history}},
+        )
+        db_manager.collection("order_history").update_one(
+            {"order_id": order_id},
+            {"$set": {"status": OrderStatus.CANCELLED.value, "updated_at": now, "status_history": history}},
+            upsert=True,
         )
         return self.track_order(user_id, order_id)
 

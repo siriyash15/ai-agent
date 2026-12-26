@@ -418,7 +418,7 @@ class IndicConformerSTTService:
                 except Exception as exc:
                     logger.warning("stage=stt_inference backend=english_asr error=%s", exc)
 
-            # Auto mode: acoustic language identification via Whisper-base over supported languages
+            # Auto mode: acoustic language identification via Whisper-base + IndicConformer CTC verification
             if language == "auto":
                 lid_scores: dict[str, float] = {}
                 try:
@@ -427,20 +427,13 @@ class IndicConformerSTTService:
                     logger.debug("Acoustic language ID failed: %s", exc)
                     det_lang, det_prob = "en", 0.5
 
-                logger.info("stage=auto_lid detected_language=%s prob=%s scores=%s", det_lang, det_prob, lid_scores)
+                logger.info("stage=auto_lid_whisper detected_language=%s prob=%s scores=%s", det_lang, det_prob, lid_scores)
 
-                if det_prob < 0.55:
-                    top2 = sorted(lid_scores.items(), key=lambda x: x[1], reverse=True)[:2]
-                    top_desc = ", ".join(f"{k} ({int(v * 100)}%)" for k, v in top2)
-                    code_mixed_warning = (
-                        f"Uncertain language detection ({top_desc}). "
-                        "Please verify the language or edit the transcript before sending."
-                    )
-
-                if det_lang == "en":
+                # Only trust English directly when Whisper-base is clearly confident (>= 0.70)
+                if det_lang == "en" and det_prob >= 0.70:
                     en_text, en_conf = self._run_english_asr(samples)
-                    final_conf = round(min(det_prob, en_conf) if det_prob < 0.55 else max(det_prob, en_conf), 3)
-                    low_conf = det_prob < 0.55 or en_conf < 0.65 or not en_text
+                    final_conf = round(max(det_prob, en_conf), 3)
+                    low_conf = en_conf < 0.65 or not en_text
                     logger.info(
                         "stage=stt_inference selected_language=%s detected_language=en asr_model=openai/whisper-base.en decoder=whisper raw_asr_transcript=%r normalized_transcript=%r confidence=%s",
                         language,
@@ -462,14 +455,55 @@ class IndicConformerSTTService:
                         "confidence": final_conf,
                         "model_used": "openai/whisper-base.en (auto-detected en)",
                         "is_fallback": False,
-                        "code_mixed_warning": code_mixed_warning or (
+                        "code_mixed_warning": (
                             "Low transcription confidence; please review and edit before sending."
                             if low_conf
                             else None
                         ),
                     }
 
-                target_lang = det_lang if det_lang in SUPPORTED_STT_LANGUAGES else "hi"
+                # For non-English or uncertain utterances, use IndicConformer 600M CTC head scoring across Indian languages
+                try:
+                    import torch
+                    self.load_model()
+                    if hasattr(self._local_model, "detect_and_transcribe"):
+                        wav_tensor = torch.from_numpy(samples).unsqueeze(0).to(self.settings.indic_conformer_device)
+                        indic_lang, indic_text, indic_conf = self._local_model.detect_and_transcribe(
+                            wav_tensor,
+                            candidate_langs=("te", "hi", "ta", "kn", "ml", "bn"),
+                        )
+                        logger.info(
+                            "stage=auto_lid_indicconformer detected_language=%s confidence=%s raw_asr_transcript=%r",
+                            indic_lang,
+                            indic_conf,
+                            indic_text,
+                        )
+                        low_conf = indic_conf < 0.65 or not indic_text
+                        return {
+                            "success": True,
+                            "transcript": indic_text,
+                            "raw_asr_transcript": indic_text,
+                            "normalized_transcript": indic_text,
+                            "translated_transcript": None,
+                            "transcription_confidence": indic_conf,
+                            "low_confidence": low_conf,
+                            "language": indic_lang,
+                            "model": model_short,
+                            "detected_language": indic_lang,
+                            "confidence": indic_conf,
+                            "model_used": f"{model_id} (auto-detected {indic_lang})",
+                            "is_fallback": False,
+                            "code_mixed_warning": (
+                                f"Uncertain language detection ({indic_lang}, {int(indic_conf * 100)}%). "
+                                "Please select Telugu/Hindi/English manually or edit the transcript."
+                                if low_conf
+                                else None
+                            ),
+                        }
+                except Exception as exc:
+                    logger.debug("Auto IndicConformer LID failed: %s", exc)
+
+                target_lang = det_lang if det_lang in SUPPORTED_STT_LANGUAGES else "te"
                 base_lang = target_lang
 
             try:
