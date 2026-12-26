@@ -1,0 +1,244 @@
+{
+  "intents": [
+    {
+      "id": "intent_01",
+      "language": "en",
+      "text": "I want something spicy veg under ₹300 without peanuts.",
+      "expected": {"diet": "veg", "budget": 300, "spice_level": "high", "excluded_allergens": ["peanuts"]}
+    },
+    {
+      "id": "intent_02",
+      "language": "te",
+      "text": "నాకు ₹300 లోపు స్పైసీ వెజ్ ఫుడ్ కావాలి, వేరుశెనగ వద్దు.",
+      "expected": {"diet": "veg", "budget": 300, "spice_level": "high", "excluded_allergens": ["peanuts"]}
+    },
+    {
+      "id": "intent_03",
+      "language": "hi",
+      "text": "मुझे 300 रुपये के अंदर तीखा शाकाहारी खाना चाहिए, मूंगफली के बिना।",
+      "expected": {"diet": "veg", "budget": 300, "spice_level": "high", "excluded_allergens": ["peanuts"]}
+    },
+    {
+      "id": "intent_04",
+      "language": "hi-en",
+      "text": "Mujhe kuch spicy vegetarian chahiye under 300 rupees without peanuts.",
+      "expected": {"diet": "veg", "budget": 300, "spice_level": "high", "excluded_allergens": ["peanuts"]}
+    },
+    {
+      "id": "intent_05",
+      "language": "te-en",
+      "text": "Naaku spicy biryani kavali under 300, but peanuts undakudadhu.",
+      "expected": {"diet": "veg", "budget": 300, "spice_level": "high", "excluded_allergens": ["peanuts"], "food_item": "biryani"}
+    },
+    {
+      "id": "intent_06",
+      "language": "ta",
+      "text": "எனக்கு ₹250க்குள் காரமான சைவ உணவு வேண்டும்.",
+      "expected": {"diet": "veg", "budget": 250, "spice_level": "high"}
+    },
+    {
+      "id": "intent_07",
+      "language": "ta-en",
+      "text": "Enakku spicy veg dosa venum under 200 rupees.",
+      "expected": {"diet": "veg", "budget": 200, "spice_level": "high", "food_item": "dosa"}
+    },
+    {
+      "id": "intent_08",
+      "language": "kn",
+      "text": "ನನಗೆ ₹300 ಒಳಗೆ ಖಾರವಾದ ಸಸ್ಯಾಹಾರಿ ಊಟ ಬೇಕು.",
+      "expected": {"diet": "veg", "budget": 300, "spice_level": "high"}
+    },
+    {
+      "id": "intent_09",
+      "language": "kn-en",
+      "text": "Nanage spicy veg food beku under 300 rupees, peanuts beda.",
+      "expected": {"diet": "veg", "budget": 300, "spice_level": "high", "excluded_allergens": ["peanuts"]}
+    },
+    {
+      "id": "intent_10",
+      "language": "ml",
+      "text": "എനിക്ക് ₹300-ൽ താഴെ എരിവുള്ള വെജ് ഭക്ഷണം വേണം.",
+      "expected": {"diet": "veg", "budget": 300, "spice_level": "high"}
+    },
+    {
+      "id": "intent_11",
+      "language": "bn",
+      "text": "আমার ৩০০ টাকার মধ্যে ঝাল নিরামিষ খাবার চাই।",
+      "expected": {"diet": "veg", "budget": 300, "spice_level": "high"}
+    },
+    {
+      "id": "intent_12",
+      "language": "mr",
+      "text": "मला ३०० रुपयांच्या आत तिखट शाकाहारी जेवण हवे आहे.",
+      "expected": {"diet": "veg", "budget": 300, "spice_level": "high"}
+    },
+    {
+      "id": "intent_13",
+      "language": "gu",
+      "text": "મને ₹300 ની અંદર તીખું શાકાહારી ભોજન જોઈએ છે.",
+      "expected": {"diet": "veg", "budget": 300, "spice_level": "high"}
+    },
+    {
+      "id": "intent_14",
+      "language": "pa",
+      "text": "ਮੈਨੂੰ 300 ਰੁਪਏ ਤੋਂ ਘੱਟ ਤਿੱਖਾ ਸ਼ਾਕਾਹਾਰੀ ਖਾਣਾ ਚਾਹੀਦਾ ਹੈ।",
+      "expected": {"diet": "veg", "budget": 300, "spice_level": "high"}
+    },
+    {
+      "id": "intent_15",
+      "language": "or",
+      "text": "ମୋତେ ୩୦୦ ଟଙ୍କା ଭିତରେ ରାଗ ଶାକାହାରୀ ଖାଦ୍ୟ ଦରକାର।",
+      "expected": {"diet": "veg", "budget": 300, "spice_level": "high"}
+    },
+    {
+      "id": "intent_16",
+      "language": "as",
+      "text": "মোক ৩০০ টকাৰ ভিতৰত জ্বলা নিৰামিষ খাদ্য লাগে।",
+      "expected": {"diet": "veg", "budget": 300, "spice_level": "high"}
+    },
+    {
+      "id": "intent_17",
+      "language": "en",
+      "text": "Find Jain food under ₹300.",
+      "expected": {"diet": "jain", "budget": 300}
+    },
+    {
+      "id": "intent_18",
+      "language": "hi",
+      "text": "मुझे 300 रुपये के अंदर जैन खाना चाहिए।",
+      "expected": {"diet": "jain", "budget": 300}
+    },
+    {
+      "id": "intent_19",
+      "language": "en",
+      "text": "Order mild idli without dairy or eggs under 200.",
+      "expected": {"budget": 200, "spice_level": "mild", "excluded_allergens": ["dairy", "eggs"], "food_item": "idli"}
+    },
+    {
+      "id": "intent_20",
+      "language": "te",
+      "text": "నాకు పాలు మరియు గుడ్లు లేని ఇడ్లీ కావాలి.",
+      "expected": {"excluded_allergens": ["dairy", "eggs"], "food_item": "idli"}
+    },
+    {
+      "id": "intent_21",
+      "language": "hi-en",
+      "text": "Mujhe 2 plate Veg Dum Biryani chahiye.",
+      "expected": {"quantity": 2, "food_item": "biryani"}
+    },
+    {
+      "id": "intent_22",
+      "language": "te-en",
+      "text": "2 Guntur Karam Dosa add cheyyi.",
+      "expected": {"quantity": 2, "food_item": "dosa"}
+    },
+    {
+      "id": "intent_23",
+      "language": "en",
+      "text": "Show me eggetarian dosa under 200.",
+      "expected": {"diet": "eggetarian", "budget": 200, "food_item": "dosa"}
+    },
+    {
+      "id": "intent_24",
+      "language": "hi",
+      "text": "कम तीखा जैन खिचड़ी दिखाओ 250 रुपये के अंदर।",
+      "expected": {"diet": "jain", "budget": 250, "spice_level": "mild", "food_item": "khichdi"}
+    },
+    {
+      "id": "intent_25",
+      "language": "en",
+      "text": "Order spicy paneer tikka masala under 300.",
+      "expected": {"diet": "veg", "budget": 300, "spice_level": "high", "food_item": "paneer"}
+    },
+    {
+      "id": "intent_26",
+      "language": "te",
+      "text": "నాకు ₹200 లోపు కారం దోసె కావాలి.",
+      "expected": {"budget": 200, "spice_level": "high", "food_item": "dosa"}
+    },
+    {
+      "id": "intent_27",
+      "language": "hi-en",
+      "text": "Bina moongfali ke spicy veg khana dikhao under 300.",
+      "expected": {"diet": "veg", "budget": 300, "spice_level": "high", "excluded_allergens": ["peanuts"]}
+    },
+    {
+      "id": "intent_28",
+      "language": "en",
+      "text": "Find chicken biryani under 350.",
+      "expected": {"diet": "nonveg", "budget": 350, "food_item": "biryani"}
+    },
+    {
+      "id": "intent_29",
+      "language": "ta",
+      "text": "காரம் இல்லாத இட்லி ₹150க்குள் வேண்டும்.",
+      "expected": {"budget": 150, "spice_level": "mild", "food_item": "idli"}
+    },
+    {
+      "id": "intent_30",
+      "language": "kn",
+      "text": "ಮಸಾಲೆ ದೋಸೆ ₹200 ಒಳಗೆ ತೋರಿಸಿ.",
+      "expected": {"budget": 200, "food_item": "dosa"}
+    },
+    {
+      "id": "intent_31",
+      "language": "en",
+      "text": "Deliver within 30 minutes: spicy veg dosa.",
+      "expected": {"diet": "veg", "spice_level": "high", "max_delivery_minutes": 30, "food_item": "dosa"}
+    },
+    {
+      "id": "intent_32",
+      "language": "hi",
+      "text": "30 मिनट में तीखा शाकाहारी डोसा भेजो।",
+      "expected": {"diet": "veg", "spice_level": "high", "max_delivery_minutes": 30, "food_item": "dosa"}
+    },
+    {
+      "id": "intent_33",
+      "language": "te-en",
+      "text": "Naaku Jain thali kavali under 300.",
+      "expected": {"diet": "jain", "budget": 300, "food_item": "thali"}
+    },
+    {
+      "id": "intent_34",
+      "language": "en",
+      "text": "View my cart.",
+      "expected": {"intent": "view_cart"}
+    },
+    {
+      "id": "intent_35",
+      "language": "hi",
+      "text": "मेरा कार्ट दिखाओ।",
+      "expected": {"intent": "view_cart"}
+    },
+    {
+      "id": "intent_36",
+      "language": "te",
+      "text": "నా కార్ట్ చూపించు.",
+      "expected": {"intent": "view_cart"}
+    },
+    {
+      "id": "intent_37",
+      "language": "en",
+      "text": "Preview my order.",
+      "expected": {"intent": "preview_order"}
+    },
+    {
+      "id": "intent_38",
+      "language": "hi-en",
+      "text": "Order preview dikhao.",
+      "expected": {"intent": "preview_order"}
+    },
+    {
+      "id": "intent_39",
+      "language": "en",
+      "text": "Track my order.",
+      "expected": {"intent": "track_order"}
+    },
+    {
+      "id": "intent_40",
+      "language": "te",
+      "text": "నా ఆర్డర్ స్టేటస్ చెప్పు.",
+      "expected": {"intent": "track_order"}
+    }
+  ]
+}
